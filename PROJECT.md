@@ -98,3 +98,8 @@
 ### Park V39 — approved baseline
 - User approved smoother landing-to-chase camera transition. Keep landing anchor and gradual reveal of approaching dog.
 - Preserve all V38 approved mechanics and camera stages. Continue from park-v39/index.html in a new version directory.
+
+
+### Park V42 — approved baseline
+- V40 leash, detach, free roam and recall mechanics; V41 right-side companion position; V42 thin black fabric handle around animated hand and thinner leash.
+- User approved V42 handle appearance; screenshots show 60 FPS. Preserve V42 as baseline for further work.
