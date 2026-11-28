@@ -103,3 +103,9 @@
 ### Park V42 — approved baseline
 - V40 leash, detach, free roam and recall mechanics; V41 right-side companion position; V42 thin black fabric handle around animated hand and thinner leash.
 - User approved V42 handle appearance; screenshots show 60 FPS. Preserve V42 as baseline for further work.
+
+
+### Visual quality priority
+- User explicitly prioritizes visual fidelity over iPhone FPS; primary presentation device is iPad Pro.
+- Preserve detailed geometry, textures, lighting, shadows and reflections when they materially improve appearance. Optimize only without meaningful visual degradation.
+- V44 first-person vertical look approved. V45 oak visual refinement is experimental; menu and controls polish deferred until visual work is complete.
