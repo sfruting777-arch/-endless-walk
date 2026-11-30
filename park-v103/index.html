@@ -116,6 +116,22 @@
   text-wrap: balance;
   text-shadow: 0 3px 20px #091626;
 }
+#parkIntro .intro-action { text-align: center; }
+#parkLoadProgress {
+  display: block;
+  width: min(230px, 72vw);
+  height: 7px;
+  margin: 0 auto;
+  accent-color: #efc266;
+}
+#parkLoadProgress[hidden] { display: none; }
+#parkLoadStatus {
+  margin: 8px 0;
+  color: #fff5dd;
+  font: 600 15px/1.3 system-ui, sans-serif;
+  text-shadow: 0 1px 5px #17170dc9;
+}
+#parkIntro button:disabled { cursor: progress; }
 #parkIntro button {
   position: relative;
   isolation: isolate;
@@ -182,13 +198,109 @@
   <img class="intro-cover" src="../park-v101/park-cover.webp" alt="" fetchpriority="high">
   <form class="intro-layout" method="dialog">
     <h1 id="parkIntroTitle" tabindex="-1" autofocus>Endless Walk</h1>
-    <button type="submit"><span>Let’s Go for a Walk</span></button>
+    <div class="intro-action">
+      <progress id="parkLoadProgress" max="100" value="0" aria-label="Park loading progress" hidden></progress>
+      <p id="parkLoadStatus" role="status" hidden></p>
+      <button type="submit"><span>Let’s Go for a Walk</span></button>
+    </div>
   </form>
 </dialog>
 <script>
-  const intro = document.getElementById('parkIntro');
-  intro.addEventListener('cancel', event => event.preventDefault());
-  intro.showModal();
+  const parkStartup = (() => {
+    const intro = document.getElementById('parkIntro');
+    const form = intro.querySelector('form');
+    const button = form.querySelector('button');
+    const label = button.querySelector('span');
+    const progress = document.getElementById('parkLoadProgress');
+    const status = document.getElementById('parkLoadStatus');
+    const retryKey = 'endless-walk-retry:' + location.pathname;
+    let requested = false, sealed = false, failed = false, entering = false;
+    let total = 0, finished = 0, deadline;
+
+    function update() {
+      if (!requested || !intro.open) return;
+      if (failed) {
+        clearTimeout(deadline);
+        button.disabled = false;
+        label.textContent = 'Try Again';
+        progress.hidden = true;
+        status.textContent = 'The park could not finish loading.';
+        return;
+      }
+      const percent = total ? Math.floor(99 * finished / total) : 0;
+      progress.value = percent;
+      status.textContent = 'Loading the park… ' + percent + '%';
+    }
+
+    function fail(error) {
+      if (!intro.open || failed) return;
+      failed = true;
+      console.error('Park startup failed', error);
+      update();
+    }
+
+    function begin() {
+      requested = true;
+      button.disabled = true;
+      label.textContent = 'Preparing the park';
+      progress.hidden = false;
+      status.hidden = false;
+      deadline = setTimeout(() => fail(new Error('Park startup timed out')), 240000);
+      update();
+    }
+
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (requested && failed) {
+        try { sessionStorage.setItem(retryKey, '1'); } catch {}
+        location.reload();
+      } else if (!requested) {
+        begin();
+      }
+    });
+    intro.addEventListener('cancel', event => event.preventDefault());
+    intro.showModal();
+    try {
+      if (sessionStorage.getItem(retryKey)) {
+        sessionStorage.removeItem(retryKey);
+        begin();
+      }
+    } catch {}
+    window.addEventListener('error', event => {
+      if (event.target === window || event.target?.id === 'parkGameModule') {
+        fail(event.error ?? new Error(event.message || 'Game script failed'));
+      }
+    }, true);
+    window.addEventListener('unhandledrejection', event => fail(event.reason));
+
+    return {
+      track(name) {
+        total++;
+        let settled = false;
+        return error => {
+          if (settled) return;
+          settled = true;
+          if (error) fail(new Error('Could not prepare ' + name, {cause: error}));
+          else finished++;
+          update();
+        };
+      },
+      seal() { sealed = true; },
+      canRender() {
+        return !intro.open || (requested && sealed && !failed && finished === total);
+      },
+      frame() {
+        if (!requested || !sealed || failed || entering || finished !== total) return;
+        entering = true;
+        clearTimeout(deadline);
+        progress.value = 100;
+        status.textContent = 'Loading the park… 100%';
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (!failed) intro.close();
+        }));
+      },
+    };
+  })();
 </script>
 <div id="hud"><span id="fps">FPS —</span><small id="pairStatus" hidden></small><small id="stickStatus" hidden></small></div><button id="toggle" type="button" aria-controls="panel" aria-expanded="false">☰ Menu</button><button id="parkAudioStart" type="button" hidden>Enable Sound</button><div id="joystick" hidden><div id="joyKnob" aria-hidden="true"><span class="paw-toe"></span><span class="paw-toe"></span><span class="paw-toe"></span><span class="paw-toe"></span><span class="paw-pad"></span></div></div><button id="benchMarker" type="button" aria-label="Sit Down" title="Sit Down" hidden><span aria-hidden="true"><svg viewBox="0 0 32 32" fill="currentColor" focusable="false"><circle cx="13" cy="6.5" r="3.5"/><path d="M13 11c1.8-.3 3.2.7 3.6 2.4l1.3 4.8H24a2.6 2.6 0 0 1 2.6 2.6v8a1.9 1.9 0 0 1-3.8 0v-6.1h-7.2a3.1 3.1 0 0 1-3-2.4l-1.8-5.9c-.5-1.7.4-3.1 2.2-3.4Z"/><path d="M7 14.7 9 22c.8 2.8 2.6 4 5.2 4h5.4" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg></span></button><div id="panel" hidden><button id="benchAction" type="button" hidden>Stand Up</button><button id="fetchStick">Throw Stick</button><button id="leashToggle">Attach Leash</button><button id="pair">We</button><button id="pairWalk">Walk Together</button><button id="overview">Park View</button><button id="eye">First Person</button><button id="walk">Walk Forward</button><button id="light">Evening</button><button id="plus">＋</button><button id="minus">−</button><div class="speed-row"><button id="settings">Speed</button></div></div><dialog id="memoryDialog" aria-label="Photos of John and Tali"><button id="memoryClose" type="button" aria-label="Close">×</button><figure><div id="memoryPhotoMount"></div><figcaption id="memoryCaption" lang="en"></figcaption></figure></dialog><canvas id="finaleStars" hidden aria-hidden="true"></canvas><button id="finaleSkip" type="button" hidden>Skip</button><div id="speedSettings" hidden><label for="moveSpeed">Speed <output id="speedValue">150%</output></label><input id="moveSpeed" type="range" min="50" max="200" step="5" value="150"><button id="speedReset">100%</button> <button id="speedClose">Close</button></div><div id="johnUI" hidden style="display:none"><div data-ui="hud"><b>John · H40</b><span data-ui="fps">FPS —</span><div data-ui="clothInfo" style="font-size:10px"></div><div data-ui="status">Loading model…</div><div data-ui="walkInfo">Legs: preparing</div><div data-ui="distance">Distance 0.0 m</div><div data-ui="lipInfo">Lip: searching</div><div data-ui="capInfo">Cap: loading patch</div><div data-ui="toothInfo">Gums: searching</div></div><button data-ui="toggle">◆</button><div data-ui="panel"><button data-ui="idle">Idle</button><button data-ui="walk">Walk in Place</button><button data-ui="travel">Walk</button><label>Pace <input data-ui="walkSpeed" type="range" min=".45" max="1.1" step=".05" value=".80"><output data-ui="walkSpeedVal">0.80</output></label><label>Stride <input data-ui="walkStride" type="range" min=".18" max=".48" step=".02" value=".36"><output data-ui="walkStrideVal">0.36</output></label><label>Lift <input data-ui="walkLift" type="range" min=".015" max=".085" step=".005" value=".035"><output data-ui="walkLiftVal">0.035</output></label><label>Body <input data-ui="bodyMotion" type="range" min="0" max="1.8" step=".05" value=".40"><output data-ui="bodyMotionVal">0.40</output></label><label>Arms <input data-ui="armMotion" type="range" min="0" max="1.8" step=".1" value="1"><output data-ui="armMotionVal">1.0</output></label><button data-ui="front">Front</button><button data-ui="side">Side</button><button data-ui="back">Back</button><button data-ui="plus">＋</button><button data-ui="minus">−</button><div hidden style="display:none"><button data-ui="toothPick">Paint Gums</button><button data-ui="toothReset">Reset Paint</button><button data-ui="toothSave">Save File</button><label>Brush <input data-ui="toothSize" type="range" min="3" max="22" value="9"></label><button data-ui="lipPick">Select Upper Lip</button><label>Lip <input data-ui="lipAmount" type="range" min="0" max=".006" step=".0005" value=".003"><output data-ui="lipVal">0.003</output></label><button data-ui="face">Face</button><button data-ui="glassesToggle">Glasses: On</button><label>Height <input data-ui="gy" type="range" min="-.09" max=".09" step=".002" value="0"><output data-ui="gyVal">0.000</output></label><label>Depth <input data-ui="gz" type="range" min="-.08" max=".08" step=".002" value="0"><output data-ui="gzVal">0.000</output></label><label>Side Offset <input data-ui="gx" type="range" min="-.03" max=".03" step=".001" value="0"><output data-ui="gxVal">0.000</output></label><label>Size <input data-ui="gs" type="range" min=".65" max="1.6" step=".025" value="0.925"><output data-ui="gsVal">0.925</output></label></div></div></div><div id="dogUI" hidden style="display:none"><div data-ui="hud"><b>Dog Final · P19 · V5.19</b><div data-ui="status">Loading Tali…</div><div data-ui="fps">FPS —</div></div><div data-ui="tools"><button data-ui="menu" aria-label="Settings">◇</button></div><div data-ui="panel" hidden><label>Speed <output data-ui="speedText">1.20</output><br><input data-ui="speed" type="range" min=".3" max="1.2" value="1.2" step=".05"></label><button data-ui="pickTongue">Select Tongue</button><button data-ui="exportTongue">Save Tongue (File)</button><label>Selection Radius <input data-ui="tongueRadius" type="range" min=".025" max=".12" step=".005" value=".065"></label><button data-ui="markTongue">Toggle Highlight</button><button data-ui="tongueToggle">Tongue: On</button><label>Tongue Amplitude <output data-ui="tongueVal">2.0</output><br><input data-ui="tongueAmp" type="range" min="0.5" max="5" step=".5" value="2"></label><button data-ui="eyePick">Select Both Eyes</button><label>Eyelid Size <input data-ui="eyeSize" type="range" min=".025" max=".085" step=".005" value=".05"></label><button data-ui="exportEyes">Save Eyes (File)</button><button data-ui="blinkTest">Blink</button><button data-ui="blinkToggle">Blinking: On</button><button data-ui="earLeft">Select Left Ear</button><button data-ui="earRight">Select Right Ear</button><label>Ear Radius <input data-ui="earRadius" type="range" min=".03" max=".22" step=".005" value=".12"></label><button data-ui="earMarks">Highlight Ears</button><button data-ui="exportEars">Save Ears (File)</button><button data-ui="earToggle">Ears: On</button><label>Ear Amplitude <input data-ui="earAmp" type="range" min=".5" max="4" step=".5" value="4"></label><button data-ui="reset">Reset Position</button><button data-ui="side">Side View</button><button data-ui="follow">Rear View / Reset Camera</button></div><div data-ui="joy"><div data-ui="knob">🐾</div></div><div data-ui="zoom"><button data-ui="plus">＋</button><button data-ui="minus">−</button></div><div data-ui="help">Use the joystick to move. Swipe to turn the camera.</div></div><script>window.addEventListener("error",e=>{const s=document.getElementById("pairStatus");if(s)s.textContent="Startup error: "+e.message;});window.addEventListener("unhandledrejection",e=>{const s=document.getElementById("pairStatus");if(s)s.textContent="Error: "+(e.reason?.message||e.reason);});</script><script>
 (() => {
@@ -202,7 +314,7 @@
     if (panel.hidden) settings.hidden = true;
   });
 })();
-</script><script type="module">
+</script><script type="module" id="parkGameModule">
 import * as T from 'three';import {OrbitControls} from 'three/addons/controls/OrbitControls.js';import {Reflector} from 'three/addons/objects/Reflector.js';import {DecalGeometry} from 'three/addons/geometries/DecalGeometry.js';
 const $=id=>document.getElementById(id),scene=new T.Scene();
 const dayHorizon=new T.Color(0x9dceee),eveningHorizon=new T.Color(0x4b587d);
@@ -327,11 +439,14 @@ let pendingMainModels=0,oakAssetStatus='Preparing…';
 const phoneModelMirror='https://raw.githubusercontent.com/sfruting777-arch/-endless-walk/main/park-v65/';
 
 function loadParkAsset(path,onLoad,onProgress,onError,mobilePath=null,onStage=null){
-  if(!phonePark){new GLTFLoader().load(path,onLoad,onProgress,onError);return;}
-  const load=()=>loadPhoneAsset(path,mobilePath,onStage).then(onLoad).catch(error=>{
-    onError?.(error);
-  });
-  if(mobilePath){
+  const finishBootAsset=parkStartup.track(path);
+  const load=()=>loadPhoneAsset(path,phonePark?mobilePath:null,onStage)
+    .then(onLoad)
+    .then(()=>finishBootAsset(),error=>{
+      finishBootAsset(error);
+      onError?.(error);
+    });
+  if(phonePark&&mobilePath){
     pendingMainModels++;
     load().finally(()=>{
       if(--pendingMainModels===0)for(const start of pendingDecor.splice(0))start();
@@ -361,7 +476,12 @@ async function parseParkAsset(bytes,url){
     timer=setTimeout(()=>reject(Object.assign(new Error('model decode timed out'),{name:'ModelDecodeTimeout'})),22000);
   });
   try{
-    return await Promise.race([new GLTFLoader().parseAsync(bytes,new URL('.',url).href),deadline]);
+    const manager=new T.LoadingManager();
+    let failedDependency;
+    manager.onError=path=>{failedDependency=path;};
+    const gltf=await Promise.race([new GLTFLoader(manager).parseAsync(bytes,new URL('.',url).href),deadline]);
+    if(failedDependency) throw new Error('missing color texture');
+    return gltf;
   }finally{
     clearTimeout(timer);
   }
@@ -822,7 +942,7 @@ const heroOak=new T.Group();scene.add(heroOak);
 loadParkAsset('../models/approved/Meshy_AI_tree_Wood_Organic_Highly_Detailed_Ultra_20250527_texture.glb',g=>{
  const model=g.scene;model.updateMatrixWorld(true);
  const box=new T.Box3().setFromObject(model,true),size=box.getSize(new T.Vector3()),center=box.getCenter(new T.Vector3());
- if(!Number.isFinite(size.y)||size.y<.001){oakAssetStatus='Invalid oak model';console.error('Invalid tree bounds');return;}
+ if(!Number.isFinite(size.y)||size.y<.001){throw new Error('Invalid tree bounds');}
  const scale=Math.min(10.5/size.y,16/Math.max(size.x,size.z));
  heroOak.add(model);heroOak.scale.setScalar(scale);heroOak.position.set(-center.x*scale,-box.min.y*scale-.28,-center.z*scale);
  model.traverse(o=>{if(!o.isMesh)return;o.castShadow=true;o.receiveShadow=false;
@@ -1648,6 +1768,12 @@ function updateDayNight(dt) {
 const dayBirds={url:'../park-v80/day-birds.mp3',volume:.45,label:'Day birds'};
 const nightCrickets={url:'../park-v75/evening-crickets.mp3',volume:.25,label:'Evening crickets'};
 const parkTracks=[dayBirds,nightCrickets];
+for(const track of parkTracks){
+  const finish=parkStartup.track(track.label);
+  track.bytes=fetchParkAsset(track.url,'default',24000)
+    .catch(()=>fetchParkAsset(track.url,'reload',24000));
+  track.bytes.then(()=>finish(),finish);
+}
 const parkAudioStart=$('parkAudioStart');
 let parkAudioContext;
 
@@ -1665,7 +1791,7 @@ function updateParkAudio(){
   const wanted=wantedParkTrack();
   for(const track of parkTracks){
     if(!track.source) continue;
-    const mix=parkTrackMix(track),target=mix*track.volume;
+    const mix=parkTrackMix(track),target=$('parkIntro').open?0:mix*track.volume;
     if(track.target!==target){
       track.gain.gain.setTargetAtTime(target,now,.065);
       track.target=target;
@@ -1711,12 +1837,8 @@ async function startParkAudio(){
       if(parkAudioContext.state==='running') parkAudioStart.hidden=true;
       return;
     }
-    track.buffer??=fetch(track.url)
-      .then(response=>{
-        if(!response.ok) throw new Error('HTTP '+response.status);
-        return response.arrayBuffer();
-      })
-      .then(bytes=>parkAudioContext.decodeAudioData(bytes))
+    track.buffer??=track.bytes
+      .then(bytes=>parkAudioContext.decodeAudioData(bytes.slice(0)))
       .catch(error=>{
         track.buffer=null;
         throw error;
@@ -2051,7 +2173,7 @@ renderer.domElement.addEventListener('pointerdown',e=>{if(!toothMode||!model)ret
 
 
 async function restoreCap(){
- const response=await fetch('../owner-workshop-h22/cap-repair.json');if(!response.ok)throw Error('JSON '+response.status);const data=await response.json(),meshes=[];model.traverse(o=>{if(o.isSkinnedMesh)meshes.push(o)});
+ const bytes=await fetchParkAsset('../owner-workshop-h22/cap-repair.json','default',20000);const data=JSON.parse(new TextDecoder().decode(bytes)),meshes=[];model.traverse(o=>{if(o.isSkinnedMesh)meshes.push(o)});
  const mesh=meshes[data.geometryMesh],p=mesh.geometry.attributes.position;
  for(const v of data.geometry){if(v.i>=p.count)throw Error('vertex mismatch');p.setXYZ(v.i,...v.xyz)}p.needsUpdate=true;
  for(const patch of data.patches){const o=meshes[patch.mesh],m=Array.isArray(o.material)?o.material[patch.materialIndex]:o.material;const s=toothSurface({object:o,face:{materialIndex:patch.materialIndex},uv:new THREE.Vector2(.5,.5)});if(!s||s.t.c.width!==patch.textureWidth||s.t.c.height!==patch.textureHeight)throw Error('texture mismatch');s.t.ctx.putImageData(new ImageData(new Uint8ClampedArray(patch.rgba),patch.w,patch.h),patch.x,patch.y);s.t.tex.needsUpdate=true}
@@ -2059,10 +2181,10 @@ async function restoreCap(){
 }
 
 function view(n){controls.target.set(model?model.position.x:0,.88,model?model.position.z:0);const v=n==='side'?side.clone():forward.clone().multiplyScalar(n==='back'?-1:1);camera.position.copy(controls.target).addScaledVector(v,3.4).add(new THREE.Vector3(0,.3,0));controls.update()}
-loadParkAsset('../animations/owner-v2-rig-no-animations.glb',g=>{try{root.position.set(0,0,0);root.rotation.set(0,0,0);root.scale.setScalar(1);root.updateMatrixWorld(true);model=g.scene;scene.add(model);model.updateMatrixWorld(true);model.traverse(o=>{if(o.isBone){const n=o.name.split(':').pop().replace(/^mixamorig/,'');bones.set(n,o)}if(o.isMesh){o.castShadow=true;o.receiveShadow=true;if(o.isSkinnedMesh)o.frustumCulled=false}});const l=bones.get('LeftArm'),r=bones.get('RightArm');if(l&&r){side.copy(l.getWorldPosition(new THREE.Vector3()).sub(r.getWorldPosition(new THREE.Vector3())));side.y=0;side.normalize();forward.crossVectors(side,new THREE.Vector3(0,1,0)).normalize();const hf=bones.get('headfront'),head=bones.get('Head');if(hf&&head&&hf.getWorldPosition(new THREE.Vector3()).sub(head.getWorldPosition(new THREE.Vector3())).dot(forward)<0)forward.negate()}
+loadParkAsset('../animations/owner-v2-rig-no-animations.glb',async g=>{try{root.position.set(0,0,0);root.rotation.set(0,0,0);root.scale.setScalar(1);root.updateMatrixWorld(true);model=g.scene;scene.add(model);model.updateMatrixWorld(true);model.traverse(o=>{if(o.isBone){const n=o.name.split(':').pop().replace(/^mixamorig/,'');bones.set(n,o)}if(o.isMesh){o.castShadow=true;o.receiveShadow=true;if(o.isSkinnedMesh)o.frustumCulled=false}});const l=bones.get('LeftArm'),r=bones.get('RightArm');if(l&&r){side.copy(l.getWorldPosition(new THREE.Vector3()).sub(r.getWorldPosition(new THREE.Vector3())));side.y=0;side.normalize();forward.crossVectors(side,new THREE.Vector3(0,1,0)).normalize();const hf=bones.get('headfront'),head=bones.get('Head');if(hf&&head&&hf.getWorldPosition(new THREE.Vector3()).sub(head.getWorldPosition(new THREE.Vector3())).dot(forward)<0)forward.negate()}
 const lateral=new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0),forward).normalize();for(const [n,b] of bones){rests.set(n,b.quaternion.clone());const inv=b.getWorldQuaternion(new THREE.Quaternion()).invert();axes.set(n,{pitch:lateral.clone().applyQuaternion(inv),yaw:new THREE.Vector3(0,1,0).applyQuaternion(inv),roll:forward.clone().applyQuaternion(inv)})}
 const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3());model.scale.setScalar(1.75/size.y);model.updateMatrixWorld(true);box.setFromObject(model);const center=box.getCenter(new THREE.Vector3());model.position.set(-center.x,-box.min.y,-center.z);groundY=model.position.y;model.updateMatrixWorld(true);const hips=bones.get('Hips');if(hips){hipRest=hips.position.clone();const inv=hips.parent.getWorldQuaternion(new THREE.Quaternion()).invert();hipUp=new THREE.Vector3(0,1,0).applyQuaternion(inv);hipSide=lateral.clone().applyQuaternion(inv);modelScale=hips.parent.getWorldScale(new THREE.Vector3()).y||1}
-repairClothWeights();repairSweaterWeights();initWalk();buildGlasses();autoLip();try{autoTooth()}catch(e){$('toothInfo').textContent='Gums: '+e.message}restoreCap().catch(e=>$('capInfo').textContent='Cap: '+e.message);$('status').textContent='Idle';}catch(e){$('status').textContent='Error: '+e.message}},undefined,e=>{$('status').textContent=modelLoadFailure(e);console.error(e);},'../park-v65/mobile/john.glb',stage=>{$('status').textContent=stage;});
+repairClothWeights();repairSweaterWeights();initWalk();buildGlasses();autoLip();try{autoTooth()}catch(e){$('toothInfo').textContent='Gums: '+e.message}if(!walkReady)throw new Error('John could not initialize his walk animation');await restoreCap().catch(e=>$('capInfo').textContent='Cap: '+e.message);$('status').textContent='Idle';}catch(e){$('status').textContent='Error: '+e.message;throw e}},undefined,e=>{$('status').textContent=modelLoadFailure(e);console.error(e);},'../park-v65/mobile/john.glb',stage=>{$('status').textContent=stage;});
 $('lipAmount').oninput=applyLip;$('lipPick').onclick=()=>{lipPick=true;controls.enabled=false;$('panel').hidden=true;$('lipInfo').textContent='Click the center of the upper lip'};$('toothPick').onclick=()=>{toothMode=true;lipPick=false;controls.enabled=false;$('panel').hidden=true;$('toothInfo').textContent='Click the pink gum above the tooth'};$('toothSave').onclick=()=>{const data={version:'H40',model:'owner-v2-rig-no-animations.glb',strokes:toothStrokes,settings:Object.fromEntries(['gy','gz','gx','gs','lipAmount'].map(n=>[n,Number($(n).value)]))};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='owner-H40-retouch.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);};$('toothReset').onclick=()=>{toothStrokes=[];for(const t of toothEdits.values()){t.ctx.putImageData(t.orig,0,0);t.tex.needsUpdate=true}$('toothInfo').textContent='Gums: original'};for(const n of ['walkSpeed','walkStride','walkLift','bodyMotion','armMotion'])$(n).oninput=()=>$(n+'Val').textContent=Number($(n).value).toFixed(3);$('walk').onclick=()=>{if(!walkReady)return;travel=false;wanted=1;$('status').textContent='Walk in Place'};$('travel').onclick=()=>{if(!walkReady)return;travel=true;wanted=1;$('status').textContent='Walk'};$('idle').onclick=()=>{wanted=0;$('status').textContent='Idle'};$('face').onclick=()=>{if(!model)return;controls.target.copy(bones.get('Head').getWorldPosition(new THREE.Vector3()));controls.target.y+=.08;camera.position.copy(controls.target).addScaledVector(forward,.85);controls.update()};$('glassesToggle').onclick=()=>{if(glasses){glasses.visible=!glasses.visible;$('glassesToggle').textContent=glasses.visible?'Glasses: On':'Glasses: Off'}};for(const n of ['gy','gz','gx','gs'])$(n).oninput=updateGlasses;for(const n of ['front','side','back'])$(n).onclick=()=>view(n);function zoom(f){const d=camera.position.clone().sub(controls.target);d.setLength(THREE.MathUtils.clamp(d.length()*f,.8,10));camera.position.copy(controls.target).add(d);controls.update()}$('plus').onclick=()=>zoom(.8);$('minus').onclick=()=>zoom(1.25);$('toggle').onclick=()=>{$('panel').hidden=!$('panel').hidden;$('toggle').textContent=$('panel').hidden?'◇':'◆'};
 
 return {root,ready:()=>!!model&&walkReady,status:()=>$('status').textContent,face:()=>Math.atan2(forward.x,forward.z),pet(target,w,t){if(!model||w<=0)return;const hips=bones.get('Hips'),elbow=bones.get('RightForeArm'),hand=bones.get('RightHand');if(!hips||!elbow||!hand)return;
@@ -2439,7 +2561,7 @@ loadParkAsset('../animations/Meshy_AI_dog_collar_repair_v2_20261126_character.gl
  restoreTongueMask();blinkHead=bones.get('head');$('hud').insertAdjacentHTML('beforeend','<div id="blinkInfo" style="font-size:11px">Eyelids: select eyes</div>');
  restoreEyes();$('hud').insertAdjacentHTML('beforeend','<div id="earInfo" style="font-size:11px">Ears: searching</div>');prepareEars(current,blinkHead);
  mixer=new THREE.AnimationMixer(current);idleAction=mixer.clipAction(idle);walkAction=mixer.clipAction(walk);idleAction.play();walkAction.play();walkAction.setEffectiveWeight(0);status.textContent='Ready · Idle';
- }catch(e){status.textContent='Error: '+e.message}},undefined,e=>{status.textContent=modelLoadFailure(e);console.error(e);},'../park-v65/mobile/dog.glb',stage=>{status.textContent=stage;});
+ }catch(e){status.textContent='Error: '+e.message;throw e}},undefined,e=>{status.textContent=modelLoadFailure(e);console.error(e);},'../park-v65/mobile/dog.glb',stage=>{status.textContent=stage;});
 
 const lookAxis=new T.Vector3(),lookInverse=new T.Quaternion(),lookRotation=new T.Quaternion();
 function poseLookBone(name,x,y,z,angle){
@@ -3516,6 +3638,7 @@ function makeMemoryFrame({x=0,z=0,source,crop,landscape=false,awaitingPhoto=fals
   }
 
   const image=new Image();
+  const finishPhoto=parkStartup.track(source);
   image.onload=()=>{
     const [sx,sy,sw,sh]=crop??[0,0,image.naturalWidth,image.naturalHeight];
     photoCanvas.width=sw;
@@ -3528,8 +3651,12 @@ function makeMemoryFrame({x=0,z=0,source,crop,landscape=false,awaitingPhoto=fals
     }
     printTexture.needsUpdate=true;
     frame.ready=true;
+    finishPhoto();
   };
-  if(awaitingPhoto) image.onerror=()=>fitPrint(1.36,.82);
+  image.onerror=()=>{
+    if(awaitingPhoto) fitPrint(1.36,.82);
+    finishPhoto(new Error('Memory photo failed'));
+  };
   image.src=source;
   return frame;
 }
@@ -3800,5 +3927,6 @@ function renderTaliFinale(dt){
 }
 
 
-const clock=new T.Clock();let elapsed=0,frames=0;function animate(){requestAnimationFrame(animate);const dt=clock.getDelta();elapsed+=dt;frames++;if(elapsed>.6){$('fps').textContent='FPS '+Math.round(frames/elapsed);elapsed=0;frames=0}if(!memoryDialog.open&&!skyFinale)pairTick(Math.min(dt,.05));if(!skyFinale){if(firstPerson)updateEye();else orbit.update();}const view=skyFinale?renderTaliFinale(dt):renderHeartCamera(Math.min(dt,.05),renderFetchCamera(Math.min(dt,.05),parkViewCamera()));if(view===fetchCam&&john.ready())john.root.visible=true;updateDayNight(Math.min(dt,.1));updateParkAudio();updatePond(clock.elapsedTime);updateFireflies(clock.elapsedTime);updateSquirrel(clock.elapsedTime,Math.min(dt,.05));updateBenchMarker(view);updateMemoryFrame(view,dt,clock.elapsedTime);updateOakLawn(view);r.render(scene,view)}animate();
+parkStartup.seal();
+const clock=new T.Clock();let elapsed=0,frames=0;function animate(){requestAnimationFrame(animate);const dt=clock.getDelta();if(!parkStartup.canRender())return;elapsed+=dt;frames++;if(elapsed>.6){$('fps').textContent='FPS '+Math.round(frames/elapsed);elapsed=0;frames=0}if(!memoryDialog.open&&!skyFinale)pairTick(Math.min(dt,.05));if(!skyFinale){if(firstPerson)updateEye();else orbit.update();}const view=skyFinale?renderTaliFinale(dt):renderHeartCamera(Math.min(dt,.05),renderFetchCamera(Math.min(dt,.05),parkViewCamera()));if(view===fetchCam&&john.ready())john.root.visible=true;updateDayNight(Math.min(dt,.1));updateParkAudio();updatePond(clock.elapsedTime);updateFireflies(clock.elapsedTime);updateSquirrel(clock.elapsedTime,Math.min(dt,.05));updateBenchMarker(view);updateMemoryFrame(view,dt,clock.elapsedTime);updateOakLawn(view);r.render(scene,view);parkStartup.frame()}animate();
 </script></body></html>
