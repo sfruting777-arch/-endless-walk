@@ -62,3 +62,10 @@ jobs:
           path: cloudflare-export/
           if-no-files-found: error
           retention-days: 7
+      - name: Publish to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 18af5fba7935d834811c1fe35840d672
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN"
+          npx --yes wrangler@4 pages deploy cloudflare-export --project-name=endless-walks --branch=main --commit-dirty=true
