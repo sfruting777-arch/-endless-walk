@@ -2815,6 +2815,39 @@ function moveWalkingSpeed(x){
 
 // Keep each finger's role tied to its touch identifier throughout the gesture.
 const parkTouchCapture={capture:true,passive:false};
+/* iOS WebKit loupe guard: only a repeated stationary tap on the 3D canvas.
+   Do not cancel pointer events, controls, normal taps or multi-touch gestures. */
+{
+  const surface=r.domElement;
+  let activeTap=null,lastTap=null;
+  const near=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)<=24;
+  const point=t=>({x:t.clientX,y:t.clientY,id:t.identifier,time:performance.now()});
+  document.addEventListener('touchstart',event=>{
+    if(event.touches.length!==1||event.changedTouches.length!==1||event.target!==surface){
+      activeTap=lastTap=null;return;
+    }
+    const p=point(event.changedTouches[0]);
+    if(lastTap&&p.time-lastTap.time<=350&&near(p,lastTap)&&event.cancelable){
+      event.preventDefault();
+    }
+    activeTap=p;lastTap=null;
+  },parkTouchCapture);
+  document.addEventListener('touchmove',event=>{
+    if(!activeTap)return;
+    const t=Array.from(event.touches).find(t=>t.identifier===activeTap.id);
+    if(event.touches.length!==1||!t||!near(activeTap,point(t)))activeTap=lastTap=null;
+  },parkTouchCapture);
+  document.addEventListener('touchend',event=>{
+    if(!activeTap)return;
+    const t=Array.from(event.changedTouches).find(t=>t.identifier===activeTap.id);
+    if(!t)return;
+    const p=point(t);
+    lastTap=event.touches.length===0&&p.time-activeTap.time<=300&&near(p,activeTap)?p:null;
+    activeTap=null;
+  },parkTouchCapture);
+  document.addEventListener('touchcancel',()=>{activeTap=lastTap=null;},parkTouchCapture);
+}
+
 document.addEventListener('touchstart',event=>{
   const changed=Array.from(event.changedTouches);
   const joystickTouch=changed.find(touch=>joy.contains(touch.target));
