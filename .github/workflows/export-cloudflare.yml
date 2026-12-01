@@ -1,0 +1,64 @@
+name: Export Endless Walk for Cloudflare
+on:
+  push:
+    branches: [export/cloudflare-v103]
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble verified standalone game
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib, shutil, re, json, struct, urllib.parse
+          root=pathlib.Path('.')
+          out=pathlib.Path('cloudflare-export')
+          out.mkdir()
+          source=root/'park-v103/index.html'
+          html=source.read_text()
+          assert 'iOS WebKit loupe guard' in html
+          paths=set(re.findall(r"""['"`]\.\./([^'"`\n]+)['"`]""",html))
+          for path in paths|{'park-v65/mobile/','park-v66/plants/'}:
+              src=root/path
+              assert src.exists(),path
+              dst=out/path
+              if src.is_dir():
+                  shutil.copytree(src,dst,dirs_exist_ok=True)
+              else:
+                  dst.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copy2(src,dst)
+          for path in ('icon-180.png','icon-192.png','icon-512.png','manifest.webmanifest'):
+              shutil.copy2(root/'park-v103'/path,out/path)
+          manifest=json.loads((out/'manifest.webmanifest').read_text())
+          manifest['id']='/'
+          (out/'manifest.webmanifest').write_text(json.dumps(manifest,indent=2))
+          html,n=re.subn(r"^const phoneModelMirror=.*?;\n","",html,flags=re.M)
+          assert n==1
+          html,n=re.subn(r"^    \[new URL\(new URL\(mobilePath,location.href\).*?\],\n","",html,flags=re.M)
+          assert n==1
+          for path in sorted(paths,key=len,reverse=True):
+              html=html.replace('../'+path,'./'+path)
+          assert 'githubusercontent.com' not in html and 'sfruting777-arch' not in html
+          (out/'index.html').write_text(html)
+          for glb in out.rglob('*.glb'):
+              raw=glb.read_bytes()
+              assert raw[:4]==b'glTF',glb
+              size,typ=struct.unpack_from('<II',raw,12)
+              data=json.loads(raw[20:20+size])
+              for item in data.get('images',[])+data.get('buffers',[]):
+                  uri=item.get('uri','')
+                  if uri and not uri.startswith('data:'):
+                      assert (glb.parent/urllib.parse.unquote(uri)).is_file(),(glb,uri)
+          files=[p for p in out.rglob('*') if p.is_file()]
+          assert all(p.stat().st_size<=25*1024*1024 for p in files)
+          print('Verified files:',len(files),'bytes:',sum(p.stat().st_size for p in files))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Endless-Walk-V103-Cloudflare
+          path: cloudflare-export/
+          if-no-files-found: error
+          retention-days: 7
